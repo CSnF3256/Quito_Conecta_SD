@@ -1,0 +1,28 @@
+services:
+  gateway:
+    build: .
+    command: python -m uvicorn quitoconecta.gateway:app --host 0.0.0.0
+    environment:
+      QC_JWT_SECRET: "${QC_JWT_SECRET:?Configura QC_JWT_SECRET antes de iniciar}"
+      QC_REPORTS_URL: http://reports:8000
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      reports:
+        condition: service_healthy
+  reports:
+    build: .
+    command: python -m uvicorn quitoconecta.reports:app --host 0.0.0.0
+    environment:
+      QC_JWT_SECRET: "${QC_JWT_SECRET:?Configura QC_JWT_SECRET antes de iniciar}"
+      QC_REPORTS_DB: /data/reports.sqlite3
+    volumes:
+      - reports-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  reports-data:
