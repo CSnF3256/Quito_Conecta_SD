@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
 from threading import Event, Thread
 from uuid import uuid4
@@ -11,6 +11,9 @@ import psycopg
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from psycopg.types.json import Jsonb
+from opentelemetry.trace import SpanKind, get_current_span
+
+from .telemetry import EVENTS, TRACE_CONTEXT, TRACER
 
 EXCHANGE = "qc.events"
 REPORTED = "qc.incident.reported.v1"
@@ -24,8 +27,11 @@ def log(action, **fields):
 
 
 def database():
-    return psycopg.connect(os.environ["QC_DATABASE_URL"], connect_timeout=2,
-                           options="-c statement_timeout=2000 -c lock_timeout=1500")
+    span = (TRACER.start_as_current_span("postgres.connect", kind=SpanKind.CLIENT)
+            if get_current_span().is_recording() else nullcontext())
+    with span:
+        return psycopg.connect(os.environ["QC_DATABASE_URL"], connect_timeout=2,
+                               options="-c statement_timeout=2000 -c lock_timeout=1500")
 
 
 async def database_error(request: Request, error: psycopg.Error) -> JSONResponse:
@@ -36,8 +42,11 @@ async def database_error(request: Request, error: psycopg.Error) -> JSONResponse
 
 def enqueue(db, producer, key, payload):
     event_id = str(uuid4())
-    db.execute("INSERT INTO outbox (id, producer, routing_key, payload) VALUES (%s,%s,%s,%s)",
-               (event_id, producer, key, Jsonb(dict(payload, event_id=event_id))))
+    with TRACER.start_as_current_span("outbox.enqueue"):
+        carrier = {}
+        TRACE_CONTEXT.inject(carrier)
+        db.execute("INSERT INTO outbox (id, producer, routing_key, payload) VALUES (%s,%s,%s,%s)",
+                   (event_id, producer, key, Jsonb(dict(payload, event_id=event_id, trace_context=carrier))))
     return event_id
 
 
@@ -62,10 +71,16 @@ def channel(connection):
 
 
 def publish(ch, exchange, key, payload):
-    ch.basic_publish(exchange, key, json.dumps(payload).encode(),
-                     pika.BasicProperties(delivery_mode=2, content_type="application/json",
-                                          message_id=payload.get("event_id")),
-                     mandatory=True)
+    parent = TRACE_CONTEXT.extract(payload.get("trace_context") or {})
+    with TRACER.start_as_current_span("amqp.publish", context=parent, kind=SpanKind.PRODUCER,
+                                      attributes={"messaging.destination.name": key}):
+        headers = {}
+        TRACE_CONTEXT.inject(headers)
+        body = {name: value for name, value in payload.items() if name != "trace_context"}
+        ch.basic_publish(exchange, key, json.dumps(body).encode(),
+                         pika.BasicProperties(delivery_mode=2, content_type="application/json",
+                                              message_id=payload.get("event_id"), headers=headers),
+                         mandatory=True)
 
 
 def broker_loop(stop, operation):
@@ -102,6 +117,7 @@ def publisher(producer):
             publish(ch, EXCHANGE, key, payload)
             db.execute("DELETE FROM outbox WHERE id=%s", (event_id,))
         log("published", event_id=str(event_id), correlation_id=payload["correlation_id"], routing_key=key)
+        EVENTS.labels("published").inc()
         return True
     return step
 
@@ -111,13 +127,19 @@ def consumer(queue, handle):
         delivery, properties, body = ch.basic_get(queue, auto_ack=False)
         if delivery is None:
             return False
-        try:
-            handle(json.loads(body))
-        except (ValueError, TypeError, KeyError) as error:
-            event_id = properties.message_id or str(uuid4())
-            publish(ch, "", "qc.invalid", {"event_id": event_id, "queue": queue,
-                                          "error": type(error).__name__})
-            log("dead_letter", event_id=event_id, queue=queue)
+        parent = TRACE_CONTEXT.extract(properties.headers or {})
+        with TRACER.start_as_current_span("amqp.process", context=parent, kind=SpanKind.CONSUMER,
+                                          attributes={"messaging.destination.name": queue}) as span:
+            try:
+                handle(json.loads(body))
+                EVENTS.labels("processed").inc()
+            except (ValueError, TypeError, KeyError) as error:
+                span.set_attribute("error.type", type(error).__name__)
+                event_id = properties.message_id or str(uuid4())
+                publish(ch, "", "qc.invalid", {"event_id": event_id, "queue": queue,
+                                              "error": type(error).__name__})
+                EVENTS.labels("dead_letter").inc()
+                log("dead_letter", event_id=event_id, queue=queue)
         ch.basic_ack(delivery.delivery_tag)
         return True
     return step

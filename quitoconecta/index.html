@@ -7,27 +7,56 @@
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
 * { box-sizing: border-box }
-body { margin: 0; color: #18342f; background: #edf3ee; font: 16px system-ui, sans-serif }
-header { background: #123f36; color: white; padding: 24px max(24px,calc((100% - 1160px)/2)) }
+body { margin: 0; color: #182c42; background: #eef3f8; font: 16px system-ui, sans-serif }
+header { background: #102946; color: white; padding: 24px max(24px,calc((100% - 1160px)/2)) }
+nav { display: flex; flex-wrap: wrap; gap: 14px }
+nav a { color: #d3e9ff }
 h1,h2,p { margin: 0 0 12px }
 h1 { font-size: 2rem }
 main { max-width: 1208px; margin: auto; padding: 24px; display: grid; grid-template-columns: 340px 1fr; gap: 20px }
 section { min-width: 0; background: white; border: 1px solid #cbdcd2; padding: 20px; border-radius: 14px }
 label { display: block; margin: 10px 0 }
 input,textarea,select,button { width: 100%; font: inherit; padding: 8px; margin-top: 4px; border: 1px solid #a0b9ac; border-radius: 6px }
-button { color: white; background: #195e4e; cursor: pointer }
-#map { height: 380px; border-radius: 8px; background: #dceae2; margin-bottom: 12px }
+button { color: white; background: #1459a0; cursor: pointer }
+button:disabled { opacity: .55; cursor: wait }
+button:focus-visible,a:focus-visible { outline: 3px solid #e4a629; outline-offset: 2px }
+#map { height: clamp(320px,55vh,620px); border-radius: 8px; background: #dae8f5; margin-bottom: 12px }
 #feedback,#connection,#notice { overflow-wrap: anywhere }
 ul { padding-left: 20px }
 .coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.tools { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+details { margin: 0 0 16px }
+summary { cursor: pointer; font-weight: 650 }
+li { margin-block: 6px }
+li button { width: auto; margin-inline: 6px }
+.marker { display:grid; place-items:center; background:#1459a0; color:white; border:2px solid white; border-radius:50%; font-weight:700 }
 @media (max-width: 740px) { main { grid-template-columns: 1fr } }
 </style>
-<header><h1>QuitoConecta</h1><p>Reportes de incidencias viales en Quito</p></header>
+<header><h1>QuitoConecta</h1><p>Consulta reportes viales y recibe avisos cercanos. Proyecto académico.</p>
+<nav aria-label="Navegación principal"><a href="#map">Mapa</a><a href="#report">Reportar</a><a href="#account">Mi cuenta</a></nav></header>
 <main>
 <section>
+  <details id="account" open>
+    <summary>Mi cuenta</summary>
+    <form id="login">
+      <label>Usuario <input id="username" autocomplete="username" required pattern="[a-z0-9_.\-]{3,40}"></label>
+      <label>Contraseña <input id="password" autocomplete="current-password" type="password" minlength="12" maxlength="128" required></label>
+      <label>Nombre visible para registro <input id="display-name" maxlength="80" autocomplete="nickname"></label>
+      <button type="submit" value="login">Iniciar sesión</button>
+      <button type="submit" value="register">Crear cuenta</button>
+    </form>
+    <button id="logout" type="button" hidden>Cerrar sesión</button>
+    <button id="my-reports" type="button" hidden>Ver mis reportes</button>
+    <form id="profile" hidden>
+      <label>Nombre del perfil <input id="profile-name" maxlength="80" required></label>
+      <button type="submit">Guardar nombre</button>
+    </form>
+    <ul id="mine"></ul>
+    <p role="status" id="account-status"></p>
+    <details><summary>Acceso de laboratorio</summary><label>JWT de demostración <input id="token" type="password" autocomplete="off"></label></details>
+  </details>
   <h2>Reportar incidencia</h2>
   <form id="report">
-    <label>Token de demostración <input id="token" type="password" required autocomplete="off"></label>
     <label>Categoría <select id="category"><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
     <label>Descripción <textarea id="description" required maxlength="500"></textarea></label>
     <div class="coordinates">
@@ -35,23 +64,42 @@ ul { padding-left: 20px }
       <label>Longitud <input id="lon" type="number" step="any" min="-180" max="180" value="-78.4872" required></label>
     </div>
     <button type="submit">Enviar reporte</button>
+    <button type="button" id="locate">Usar mi ubicación</button>
+    <label>Radio de alertas en metros <input id="radius" type="number" min="100" max="5000" value="1000" step="100"></label>
     <button type="button" id="subscribe">Recibir alertas cerca de este punto</button>
+    <label>Categoría de alertas <select id="alert-category"><option value="">Todas</option><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
+    <button type="button" id="save-alerts">Guardar punto para alertas pendientes</button>
+    <button type="button" id="stop-alerts">Desactivar alertas</button>
     <p id="feedback" role="status"></p>
     <p id="connection" role="status"></p>
   </form>
 </section>
 <section>
   <h2>Mapa de incidencias</h2>
+  <p id="stats" role="status"></p>
   <div id="map" aria-label="Mapa de Quito"></div>
+  <div class="tools">
+    <label>Buscar <input id="search" type="search" placeholder="Categoría o identificación"></label>
+    <label>Categoría <select id="filter-category"><option value="">Todas</option><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
+    <label>Estado <select id="filter-status"><option value="">Todos</option><option value="open">Abierta</option><option value="confirmed">Confirmada</option><option value="resolved">Resuelta</option><option value="verifying">En verificación</option></select></label>
+    <label>Confianza <select id="filter-confidence"><option value="">Todos los niveles</option><option value="alta">Alta</option><option value="media">Media</option><option value="inicial">Inicial</option></select></label>
+    <label>Desde <input id="filter-date" type="date"></label>
+  </div>
   <button type="button" id="refresh">Actualizar incidencias</button>
   <p id="notice" role="status"></p>
   <ul id="incidents"></ul>
+  <p id="history" role="status"></p>
+  <details id="moderation" hidden><summary>Panel de moderación</summary><button type="button" id="summary">Consultar totales por zona</button><ul id="moderation-rows"></ul></details>
+  <details><summary>Alertas recibidas</summary><button type="button" id="load-alerts">Cargar alertas guardadas</button><ul id="alerts"></ul></details>
 </section>
 </main>
 <script type="module">
 const element = id => document.getElementById(id);
 const coords = () => ({lat: element('lat').valueAsNumber, lon: element('lon').valueAsNumber});
-const auth = () => ({Authorization: 'Bearer ' + element('token').value.trim()});
+let session;
+let rows = [];
+const accessToken = () => session?.access_token || element('token').value.trim();
+const auth = () => ({Authorization: 'Bearer ' + accessToken()});
 const labels = {arbol_caido: 'Árbol caído', accidente: 'Accidente', cierre_vial: 'Cierre vial'};
 const map = window.L?.map('map').setView([-0.1873, -78.4872], 13);
 const markers = map && L.layerGroup().addTo(map);
@@ -68,26 +116,163 @@ let pending;
 let socket;
 let retry;
 let alertIds = new Set();
+const statusLabels = {open:'Abierta', resolved:'Resuelta', confirmed:'Confirmada', verifying:'En verificación', pending:'Pendiente', dismissed:'Descartada'};
+const initials = {arbol_caido:'Á', accidente:'A', cierre_vial:'C'};
+function render() {
+  element('incidents').replaceChildren();
+  markers?.clearLayers();
+  element('stats').textContent = rows.filter(row => !['resolved','dismissed'].includes(row.status)).length +
+    ' activas · ' + rows.filter(row => row.status === 'confirmed').length + ' confirmadas';
+  const query = element('search').value.trim().toLowerCase();
+  for (const incident of rows) {
+    if (element('filter-category').value && element('filter-category').value !== incident.category) continue;
+    if (element('filter-status').value && element('filter-status').value !== incident.status) continue;
+    if (element('filter-confidence').value && element('filter-confidence').value !== incident.confidence) continue;
+    if (element('filter-date').value && new Date(incident.observed_at) < new Date(element('filter-date').value + 'T00:00:00')) continue;
+    if (query && ![incident.id, labels[incident.category]].some(value => value.toLowerCase().includes(query))) continue;
+    const row = document.createElement('li');
+    const label = labels[incident.category] + ' · ' + statusLabels[incident.status] +
+      ' · confianza ' + incident.confidence + ' · ' + incident.reports + ' reporte(s)';
+    row.append(label);
+    const details = document.createElement('button');
+    details.textContent = 'Historial';
+    details.onclick = async () => {
+      try {
+        const response = await fetch('/v1/incidents/' + incident.id + '/history', {headers:auth()});
+        if (!response.ok) throw Error('Historial no disponible.');
+        const updates = await response.json();
+        element('history').textContent = label + ' · ' + new Date(incident.observed_at).toLocaleString() +
+          ' · ' + updates.map(item => statusLabels[item.status] + ' v' + item.version).join(', ');
+      } catch (error) { element('history').textContent = error.message; }
+    };
+    row.append(details);
+    if (['moderator','admin'].includes(session?.role)) {
+      for (const status of ['confirmed','resolved','dismissed']) {
+        if (['resolved','dismissed'].includes(incident.status) || incident.status === status) continue;
+        const action = document.createElement('button');
+        action.textContent = statusLabels[status];
+        action.onclick = async () => {
+          try {
+            const response = await fetch('/v1/incidents/' + incident.id, {method:'PATCH',
+              headers:{...auth(),'Content-Type':'application/json'},
+              body:JSON.stringify({status,expected_version:incident.version})});
+            if (!response.ok) throw Error((await response.json()).detail);
+            await refresh();
+          } catch (error) { element('notice').textContent = error.message; }
+        };
+        row.append(action);
+      }
+    }
+    element('incidents').append(row);
+    if (markers) {
+      const icon = L.divIcon({className:'marker', html:initials[incident.category], iconSize:[28,28]});
+      L.marker([incident.lat,incident.lon],{icon,title:label}).bindPopup(label).addTo(markers);
+    }
+  }
+}
+for (const id of ['search','filter-category','filter-status','filter-confidence','filter-date']) element(id).addEventListener('input', render);
 async function refresh() {
   try {
     const response = await fetch('/v1/incidents', {headers: auth()});
     if (!response.ok) throw Error('No se pudo actualizar (' + response.status + ').');
-    const incidents = await response.json();
-    element('incidents').replaceChildren();
-    markers?.clearLayers();
-    for (const incident of incidents) {
-      const row = document.createElement('li');
-      row.textContent = labels[incident.category] + ' · ' + incident.users + ' usuario(s) · ' +
-        (incident.status === 'open' ? 'Abierta' : 'Resuelta');
-      element('incidents').append(row);
-      if (markers) L.marker([incident.lat,incident.lon]).bindPopup(row.textContent).addTo(markers);
-    }
-    element('notice').textContent = incidents.length ? '' : 'Aún no hay incidencias.';
+    rows = await response.json();
+    render();
+    element('notice').textContent = rows.length ? '' : 'Aún no hay incidencias.';
   } catch (error) {
     element('notice').textContent = error.message + ' Los datos visibles pueden estar desactualizados.';
   }
 }
 element('refresh').onclick = refresh;
+element('login').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  const credentials = {username:element('username').value, password:element('password').value};
+  try {
+    if (button.value === 'register') {
+      const response = await fetch('/v1/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...credentials,display_name:element('display-name').value})});
+      if (!response.ok) throw Error((await response.json()).detail);
+    }
+    const response = await fetch('/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(credentials)});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail);
+    session = result;
+    element('login').reset();
+    element('login').hidden = true;
+    element('logout').hidden = false;
+    element('my-reports').hidden = false;
+    element('profile').hidden = false;
+    element('moderation').hidden = !['moderator','admin'].includes(session.role);
+    element('account-status').textContent = 'Sesión activa · ' + credentials.username;
+    const profile = await fetch('/v1/me',{headers:auth()});
+    if (profile.ok) element('profile-name').value = (await profile.json()).display_name;
+    await refresh();
+  } catch (error) { element('account-status').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+element('logout').onclick = async () => {
+  try {
+    const response = await fetch('/v1/auth/logout',{method:'POST',headers:auth()});
+    if (!response.ok && response.status !== 401) throw Error('No se pudo cerrar la sesión en el servidor.');
+  } catch (error) { element('account-status').textContent = error.message; return; }
+  session = undefined;
+  clearTimeout(retry);
+  const previous = socket;
+  socket = undefined;
+  previous?.close();
+  rows = [];
+  render();
+  element('login').hidden = false;
+  element('logout').hidden = true;
+  element('my-reports').hidden = true;
+  element('profile').hidden = true;
+  element('moderation').hidden = true;
+  element('moderation-rows').replaceChildren();
+  for (const id of ['mine','history','connection','feedback','alerts','notice']) element(id).replaceChildren();
+  element('account-status').textContent = 'Sesión cerrada.';
+};
+element('summary').onclick = async () => {
+  try {
+    const response = await fetch('/v1/moderation/summary',{headers:auth()});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('moderation-rows').replaceChildren(...(await response.json()).map(row => {
+      const item = document.createElement('li');
+      item.textContent = row.zone + ' · ' + labels[row.category] + ' · ' + statusLabels[row.status] + ' · ' + row.total;
+      return item;
+    }));
+  } catch (error) { element('notice').textContent = error.message; }
+};
+element('profile').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const response = await fetch('/v1/me',{method:'PATCH',headers:{...auth(),'Content-Type':'application/json'},
+      body:JSON.stringify({display_name:element('profile-name').value})});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('account-status').textContent = 'Perfil guardado.';
+  } catch (error) { element('account-status').textContent = error.message; }
+};
+element('my-reports').onclick = async () => {
+  try {
+    const response = await fetch('/v1/reports',{headers:auth()});
+    if (!response.ok) throw Error('Reportes no disponibles.');
+    const reports = await response.json();
+    element('mine').replaceChildren(...reports.map(report => {
+      const item = document.createElement('li');
+      item.textContent = report.payload.description + (report.published ? ' · Publicado' : ' · Pendiente de publicación');
+      return item;
+    }));
+    element('account-status').textContent = reports.length ? 'Mis reportes' : 'Todavía no tienes reportes.';
+  } catch (error) { element('account-status').textContent = error.message; }
+};
+element('locate').onclick = () => {
+  if (!navigator.geolocation) { element('feedback').textContent = 'Geolocalización no disponible.'; return; }
+  navigator.geolocation.getCurrentPosition(({coords: position}) => {
+    element('lat').value = position.latitude.toFixed(6);
+    element('lon').value = position.longitude.toFixed(6);
+    map?.setView([position.latitude,position.longitude],15);
+  }, () => { element('feedback').textContent = 'Puedes seleccionar el punto en el mapa.'; }, {timeout:8000});
+};
 element('report').onsubmit = async event => {
   event.preventDefault();
   const button = event.currentTarget.querySelector('button[type=submit]');
@@ -125,6 +310,10 @@ function subscribe(subscription) {
       if (alertIds.size >= 1024) alertIds = new Set();
       alertIds.add(message.event_id);
       element('feedback').textContent = 'Alerta cercana · ' + labels[message.category] + ' · ' + message.users + ' usuarios';
+      const item = document.createElement('li');
+      item.textContent = element('feedback').textContent;
+      element('alerts').prepend(item);
+      if (element('alerts').children.length > 30) element('alerts').lastElementChild.remove();
       refresh();
     }
   };
@@ -134,11 +323,59 @@ function subscribe(subscription) {
     if (subscribed) retry = setTimeout(() => subscribe(subscription), 1000);
   };
 }
+const alertSettings = () => ({...coords(), radius_m:element('radius').valueAsNumber,
+  categories:element('alert-category').value ? [element('alert-category').value] : []});
 element('subscribe').onclick = () => {
-  if (!element('token').reportValidity() || !element('lat').reportValidity() || !element('lon').reportValidity()) return;
+  if (!accessToken()) { element('connection').textContent = 'Inicia sesión para recibir alertas.'; return; }
+  if (!element('lat').reportValidity() || !element('lon').reportValidity() || !element('radius').reportValidity()) return;
   clearTimeout(retry);
   socket?.close();
-  subscribe({...coords(), token: element('token').value.trim()});
+  subscribe({...alertSettings(), token: accessToken()});
+};
+element('save-alerts').onclick = async () => {
+  if (!element('lat').reportValidity() || !element('lon').reportValidity() || !element('radius').reportValidity()) return;
+  try {
+    const response = await fetch('/v1/alerts/preferences',{method:'PUT',headers:{...auth(),'Content-Type':'application/json'},
+      body:JSON.stringify(alertSettings())});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('connection').textContent = 'Punto guardado. Las alertas pendientes aparecerán en tu historial.';
+  } catch (error) { element('connection').textContent = error.message; }
+};
+element('stop-alerts').onclick = async () => {
+  try {
+    const response = await fetch('/v1/alerts/preferences',{method:'DELETE',headers:auth()});
+    if (!response.ok) throw Error('No se pudieron desactivar las alertas.');
+    clearTimeout(retry);
+    const previous = socket;
+    socket = undefined;
+    previous?.close();
+    element('connection').textContent = 'Alertas desactivadas.';
+  } catch (error) { element('connection').textContent = error.message; }
+};
+element('load-alerts').onclick = async () => {
+  try {
+    const response = await fetch('/v1/alerts',{headers:auth()});
+    if (!response.ok) throw Error('No se pudieron consultar las alertas.');
+    const history = await response.json();
+    element('alerts').replaceChildren(...history.map(entry => {
+      const item = document.createElement('li');
+      item.textContent = labels[entry.payload.category] + ' · ' + new Date(entry.received_at).toLocaleString();
+      if (!entry.read_at) {
+        const button = document.createElement('button');
+        button.textContent = 'Marcar como leída';
+        button.onclick = async () => {
+          try {
+            const updated = await fetch('/v1/alerts/' + entry.event_id + '/read',{method:'PATCH',headers:auth()});
+            if (!updated.ok || !(await updated.json()).updated) throw Error('No se pudo actualizar la alerta.');
+            button.remove();
+          } catch (error) { element('notice').textContent = error.message; }
+        };
+        item.append(button);
+      }
+      return item;
+    }));
+    if (!history.length) element('notice').textContent = 'Sin alertas guardadas.';
+  } catch (error) { element('notice').textContent = error.message; }
 };
 </script>
 </html>

@@ -1,6 +1,6 @@
 # QuitoConecta
 
-Prototipo distribuido para registrar, corroborar y visualizar reportes viales sintéticos de Quito. El [informe técnico del laboratorio](lab/INFORME.md) describe la topología, las pruebas, los resultados medidos y sus límites.
+Prototipo académico distribuido para registrar, corroborar y visualizar reportes viales sintéticos de Quito. El [informe técnico del laboratorio](lab/INFORME.md) conserva la evidencia de diciembre. La [guía de demostración](docs/demo-guide.md) cubre la ampliación con cuentas, auditoría, alertas guardadas y telemetría.
 
 ## Arranque local
 
@@ -15,7 +15,25 @@ docker compose -f compose.distributed.yaml up -d --build --wait
 docker compose -f compose.distributed.yaml exec -T gateway python -m quitoconecta.token ciudadana-demo
 ```
 
-Abre [la aplicación](http://127.0.0.1:8000/) y pega el JWT en el formulario. Puedes pulsar sobre el mapa para seleccionar coordenadas. Usa tres JWT con sujetos distintos para comprobar la corroboración. El mapa base de OpenStreetMap requiere acceso a Internet. Abre [Swagger UI](http://127.0.0.1:8000/docs) para interactuar con la API.
+Abre [la aplicación](http://127.0.0.1:8000/) y crea una cuenta ficticia. El JWT de la CLI se admite en **Acceso de laboratorio** y es opcional. Puedes pulsar sobre el mapa para seleccionar coordenadas. Usa tres cuentas distintas para comprobar la corroboración. El mapa base de OpenStreetMap y la distribución de Leaflet requieren acceso a Internet. Abre [Swagger UI](http://127.0.0.1:8000/docs) para interactuar con la API.
+
+## Arranque con observabilidad
+
+Asigna una contraseña local aleatoria para Grafana y suma el segundo archivo Compose al comando de arranque. Puedes copiar `.env.example` a `.env` y rellenar los valores alfanuméricos, o exportarlos en PowerShell.
+
+```powershell
+$env:QC_GRAFANA_PASSWORD = [guid]::NewGuid().ToString('N')
+docker compose -f compose.distributed.yaml -f compose.observability.yaml up -d --build --wait
+```
+
+| Interfaz | Puerto local |
+|---|---|
+| Gateway, SPA y WebSocket | 8000 |
+| Jaeger | 16686 |
+| Grafana | 3000 |
+| Prometheus | Solo red Docker |
+
+Si alguno de los puertos locales ya está ocupado, configura `QC_PORT`, `QC_JAEGER_PORT` o `QC_GRAFANA_PORT` antes de arrancar. [Observabilidad](docs/observability.md) · [Trazas distribuidas](docs/distributed-tracing.md)
 
 Los secretos y el emisor de JWT pertenecen al entorno local de demostración. Mantén las mismas contraseñas cuando reutilices los volúmenes del proyecto. Reports, Incidents, Alerts, PostgreSQL y RabbitMQ se comunican en las redes internas de Compose. El Gateway expone HTTP y WebSocket en loopback.
 
@@ -46,3 +64,5 @@ Usa `--seconds 1800` para una prueba de 30 minutos. Esta carga mide consultas RE
 | `WS /v1/stream` | Primer mensaje JSON con `token`, `lat` y `lon`. Alertas de mejor esfuerzo para clientes conectados dentro de 1 km. |
 
 Reports almacena el reporte y su evento dentro de una transacción. El publicador usa confirmaciones AMQP y borra el evento pendiente después de confirmación. Incidents confirma la entrega después de guardar sus cambios en PostgreSQL. Combina observaciones de la misma categoría dentro de 100 m y 30 minutos, e incrementa la corroboración por usuarios distintos. La etiqueta de preparación para enero es `v0.2.0-lab`.
+
+La ampliación está documentada en [Arquitectura](docs/architecture.md), [Eventos](docs/events.md), [Seguridad](docs/security.md), [Pruebas](docs/testing.md), [Sostenibilidad](docs/sustainability.md) y [Estado de implementación](docs/implementation-status.md). El entorno conserva volúmenes existentes. La migración 002 agrega las cuentas, auditoría y notificaciones sin borrar reportes previos.

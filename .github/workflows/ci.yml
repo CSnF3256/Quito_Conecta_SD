@@ -1,0 +1,28 @@
+name: QuitoConecta CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      QC_JWT_SECRET: ci-placeholder-signing-key-at-least-32-chars
+      QC_DB_PASSWORD: ci-placeholder-db
+      QC_AMQP_PASSWORD: ci-placeholder-amqp
+      QC_GRAFANA_PASSWORD: ci-placeholder-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements-distributed.txt pytest ruff
+      - run: git diff --check && ruff check quitoconecta tests --select E9,F63,F7,F82
+      - run: python -m pytest -q
+      - run: python lab/check_frontend.py
+      - run: docker compose -f compose.distributed.yaml -f compose.observability.yaml config --quiet
+      - run: docker compose -f compose.distributed.yaml build gateway

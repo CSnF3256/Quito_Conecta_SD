@@ -4,6 +4,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, UUID4
+from .telemetry import install
+
+
+class Update(BaseModel):
+    expected_version: int = Field(ge=1)
+    status: Literal["open", "resolved", "pending", "verifying", "confirmed", "dismissed"]
 
 
 class Report(BaseModel):
@@ -36,6 +42,7 @@ REPORT_ERRORS = {
 
 def service(name: str) -> FastAPI:
     app = FastAPI(title=f"QuitoConecta · {name}", version="0.1.0")
+    install(app, name)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -56,9 +63,7 @@ class LimitedReportRoute:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in {
-            "/v1/reports", "/internal/v1/reports",
-        }:
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"} or not scope["path"].startswith(("/v1/", "/internal/v1/")):
             await self.app(scope, receive, send)
             return
 

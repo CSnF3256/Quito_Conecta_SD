@@ -1,17 +1,23 @@
 import asyncio
+import time
 import jwt
+import psycopg
 from contextlib import asynccontextmanager
 from math import asin, cos, radians, sin, sqrt
 from uuid import UUID
+from typing import Literal
 
 from fastapi import WebSocket, WebSocketDisconnect
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from .auth import decode_token
+from .auth import Identity, decode_token
 from .contracts import service
-from .runtime import consumer, log, workers
+from .runtime import consumer, database, database_error, log, workers
 
 app = service("Alerts")
+app.add_exception_handler(psycopg.Error, database_error)
 clients = {}
 loop = None
 
@@ -19,6 +25,49 @@ loop = None
 class Location(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
+
+
+class Subscription(Location):
+    radius_m: int = Field(default=1000, ge=100, le=5000)
+    categories: set[Literal["arbol_caido", "accidente", "cierre_vial"]] = Field(default_factory=set)
+
+
+@app.put("/internal/v1/alerts/preferences")
+def preferences(subscription: Subscription, identity: Identity):
+    with database() as db:
+        db.execute("""
+            INSERT INTO notifications.preferences (subject,location,radius_m,categories)
+            VALUES (%s,ST_SetSRID(ST_MakePoint(%s,%s),4326)::geography,%s,%s)
+            ON CONFLICT (subject) DO UPDATE SET location=EXCLUDED.location,
+                radius_m=EXCLUDED.radius_m,categories=EXCLUDED.categories
+        """, (identity.subject, subscription.lon, subscription.lat, subscription.radius_m, sorted(subscription.categories)))
+    return {"enabled": True}
+
+
+@app.delete("/internal/v1/alerts/preferences")
+def unsubscribe(identity: Identity):
+    with database() as db:
+        db.execute("DELETE FROM notifications.preferences WHERE subject=%s", (identity.subject,))
+    return {"enabled": False}
+
+
+@app.get("/internal/v1/alerts")
+def inbox(identity: Identity):
+    with database() as db, db.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute("""
+            SELECT event_id,payload,received_at,read_at FROM notifications.inbox
+            WHERE subject=%s ORDER BY received_at DESC LIMIT 100
+        """, (identity.subject,)).fetchall()
+
+
+@app.patch("/internal/v1/alerts/{event_id}/read")
+def mark_read(event_id: UUID, identity: Identity):
+    with database() as db:
+        result = db.execute("""
+            UPDATE notifications.inbox SET read_at=COALESCE(read_at,clock_timestamp())
+            WHERE subject=%s AND event_id=%s
+        """, (identity.subject,event_id))
+    return {"updated": result.rowcount == 1}
 
 
 def distance(a, b):
@@ -30,7 +79,9 @@ def distance(a, b):
 
 async def notify(event, location):
     for subscription, queue in tuple(clients.values()):
-        if distance(subscription, location) < 1000 and not queue.full():
+        if (distance(subscription, location) < subscription.radius_m
+                and (not subscription.categories or event.get("category") in subscription.categories)
+                and not queue.full()):
             queue.put_nowait(event)
     log("alert_dispatched", correlation_id=event["correlation_id"], event_id=event["event_id"])
 
@@ -39,8 +90,18 @@ def handle(event):
     if not isinstance(event, dict):
         raise ValueError("Invalid alert")
     location = Location.model_validate(event)
-    UUID(event["event_id"])
+    event_id = UUID(event["event_id"])
     UUID(event["correlation_id"])
+    if event["category"] not in ("accidente", "arbol_caido", "cierre_vial"):
+        raise ValueError("Categoría de alerta inválida")
+    with database() as db:
+        db.execute("""
+            INSERT INTO notifications.inbox (subject,event_id,payload)
+            SELECT subject,%s,%s FROM notifications.preferences
+            WHERE ST_DWithin(location,ST_SetSRID(ST_MakePoint(%s,%s),4326)::geography,radius_m)
+              AND (cardinality(categories)=0 OR %s=ANY(categories))
+            ON CONFLICT DO NOTHING
+        """, (event_id, Jsonb(event), location.lon, location.lat, event["category"]))
     future = asyncio.run_coroutine_threadsafe(notify(event, location), loop)
     future.result(timeout=2)
 
@@ -62,15 +123,15 @@ async def stream(socket: WebSocket):
     queue = asyncio.Queue(maxsize=32)
     try:
         hello = await asyncio.wait_for(socket.receive_json(), timeout=5)
-        decode_token(hello["token"])
-        clients[socket] = (Location.model_validate(hello), queue)
+        claims = decode_token(hello["token"])
+        clients[socket] = (Subscription.model_validate(hello), queue)
         await socket.send_json({"type": "subscribed"})
         seen = set()
         while True:
             receive = asyncio.create_task(socket.receive())
             alert = asyncio.create_task(queue.get())
             try:
-                async with asyncio.timeout(60):
+                async with asyncio.timeout(min(60, max(0, claims["exp"] - time.time()))):
                     ready, _ = await asyncio.wait((receive, alert), return_when=asyncio.FIRST_COMPLETED)
                 if receive in ready and receive.result()["type"] == "websocket.disconnect":
                     break

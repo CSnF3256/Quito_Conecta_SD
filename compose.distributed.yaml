@@ -6,6 +6,8 @@ x-app: &app
     dockerfile: Dockerfile.distributed
   init: true
   restart: unless-stopped
+  mem_limit: 384m
+  cpus: 1.0
   logging:
     driver: local
     options:
@@ -25,25 +27,39 @@ x-worker: &worker
 services:
   gateway:
     <<: *app
-    command: python -m uvicorn quitoconecta.gateway:app --host 0.0.0.0
-    environment: *auth
+    command: python -m uvicorn quitoconecta.gateway:app --host 0.0.0.0 --no-proxy-headers --ws-max-size 16384
+    environment:
+      <<: *auth
+      QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     ports: ["127.0.0.1:${QC_PORT:-8000}:8000"]
-    networks: [api]
+    networks: [api, data]
   reports:
     <<: *app
     command: python -m uvicorn quitoconecta.distributed_reports:app --host 0.0.0.0
     environment: *worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     networks: [api, data, messages]
   incidents:
     <<: *app
     command: python -m uvicorn quitoconecta.incidents:app --host 0.0.0.0
     environment: *worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     networks: [api, data, messages]
   alerts:
     <<: *app
     command: python -m uvicorn quitoconecta.alerts:app --host 0.0.0.0
     environment: *worker
-    networks: [api, messages]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [api, data, messages]
   db:
     image: postgis/postgis:16-3.5
     environment:
@@ -54,11 +70,23 @@ services:
       - data:/var/lib/postgresql/data
       - ./infra/schema.sql:/docker-entrypoint-initdb.d/20-quitoconecta.sql:ro
     networks: [data]
+    mem_limit: 768m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h localhost -U qc -d qc"]
       interval: 3s
       timeout: 3s
       retries: 15
+  migrate:
+    image: postgis/postgis:16-3.5
+    entrypoint: ["psql", "-h", "db", "-U", "qc", "-d", "qc", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql"]
+    environment:
+      PGPASSWORD: "${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./infra/002-accounts.sql:/migration.sql:ro
+    networks: [data]
   broker:
     image: rabbitmq:4.1-management
     hostname: broker
@@ -67,6 +95,7 @@ services:
       RABBITMQ_DEFAULT_PASS: "${QC_AMQP_PASSWORD:?Configura QC_AMQP_PASSWORD}"
     volumes: [broker:/var/lib/rabbitmq]
     networks: [messages]
+    mem_limit: 768m
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
       interval: 5s
