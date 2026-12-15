@@ -1,63 +1,48 @@
-# QuitoConecta · avance inicial
+# QuitoConecta
 
-QuitoConecta propone reunir reportes de incidencias viales en Quito, agrupar observaciones del mismo hecho y avisar a las personas cercanas. Este avance de la primera entrega implementa el ingreso de reportes en dos servicios FastAPI independientes.
+Prototipo distribuido para registrar, corroborar y visualizar reportes viales sintéticos de Quito. El [informe técnico del laboratorio](lab/INFORME.md) describe la topología, las pruebas, los resultados medidos y sus límites.
 
-```text
-Cliente ── POST /v1/reports (JWT) ──> Gateway ── HTTP ──> Reports ──> SQLite
-```
+## Arranque local
 
-- Gateway valida el JWT, los campos del reporte y el límite de 16 KiB. Devuelve un error controlado si Reports deja de responder.
-- Reports registra el reporte con estado `pending`. La clave `(user_id, report_id)` impide duplicar el registro. Repetir la misma solicitud devuelve el mismo `202`. Cambiar el contenido con la misma clave devuelve `409`.
-- Swagger UI y OpenAPI están disponibles en `/docs` y `/openapi.json` del Gateway. El endpoint `/health` comprueba que el proceso responde.
-
-## Ejecutar con Docker Compose
-
-En PowerShell, desde la raíz del repositorio y con Docker Desktop iniciado:
+Requiere Docker Desktop en modo de contenedores Linux con Compose. En PowerShell, abre una terminal en la raíz:
 
 ```powershell
 $env:QC_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-docker compose up -d --build
-docker compose exec gateway python -m quitoconecta.token ciudadana-demo
+$env:QC_DB_PASSWORD = [guid]::NewGuid().ToString('N')
+$env:QC_AMQP_PASSWORD = [guid]::NewGuid().ToString('N')
+$env:QC_PORT = '8000'
+docker compose -f compose.distributed.yaml up -d --build --wait
+docker compose -f compose.distributed.yaml exec -T gateway python -m quitoconecta.token ciudadana-demo
 ```
 
-Abre http://localhost:8000/docs, pulsa **Authorize** y pega el JWT generado. La clave y las identidades son para una demostración local. El puerto de Reports queda dentro de la red de Compose.
+Abre [la aplicación](http://127.0.0.1:8000/) y pega el JWT en el formulario. Puedes pulsar sobre el mapa para seleccionar coordenadas. Usa tres JWT con sujetos distintos para comprobar la corroboración. El mapa base de OpenStreetMap requiere acceso a Internet. Abre [Swagger UI](http://127.0.0.1:8000/docs) para interactuar con la API.
 
-## Ejecutar con Python
+Los secretos y el emisor de JWT pertenecen al entorno local de demostración. Mantén las mismas contraseñas cuando reutilices los volúmenes del proyecto. Reports, Incidents, Alerts, PostgreSQL y RabbitMQ se comunican en las redes internas de Compose. El Gateway expone HTTP y WebSocket en loopback.
 
-Con Python 3.12, instala las dependencias en un entorno virtual.
+## Pruebas distribuidas
+
+Usa un proyecto Compose nuevo para cada ensayo. El script detiene Incidents y PostgreSQL y desconecta Reports de la red AMQP del proyecto indicado. Restaura estos componentes al terminar cada escenario. No lo ejecutes sobre un entorno con datos de usuarios.
 
 ```powershell
+$env:QC_PORT = '18080'
+$project = 'qc-ensayo-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+docker compose -f compose.distributed.yaml -p $project up -d --build --wait
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-$env:QC_JWT_SECRET = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-Start-Process .\.venv\Scripts\python.exe -ArgumentList '-m uvicorn quitoconecta.reports:app --port 8001'
-Start-Process .\.venv\Scripts\python.exe -ArgumentList '-m uvicorn quitoconecta.gateway:app --port 8000'
-.\.venv\Scripts\python.exe -m quitoconecta.token ciudadana-demo
+.\.venv\Scripts\python.exe -m pip install "httpx>=0.28,<1" "websockets>=14,<17" "matplotlib>=3.9,<4"
+.\.venv\Scripts\python.exe lab/run.py --project $project --port 18080 --seconds 60 --output "lab/evidence/$project"
+.\.venv\Scripts\python.exe lab/plot.py "lab/evidence/$project"
+docker compose -f compose.distributed.yaml -p $project down
 ```
 
-## Demostración
+Usa `--seconds 1800` para una prueba de 30 minutos. Esta carga mide consultas REST y se ejecuta después de restaurar los componentes. `--seconds 0` ejecuta solamente los casos funcionales y de fallos. El script deja los resultados en `cases.json`, las muestras HTTP en `http.csv` y los logs agregados en `compose.log`. Las gráficas son `fallos.png` y `carga.png`.
 
-En Swagger UI ejecuta `POST /v1/reports` con este reporte ficticio. Para iniciar una demostración nueva, genera otro UUIDv4, por ejemplo con `[guid]::NewGuid()` en PowerShell.
+## Contratos y entrega
 
-```json
-{
-  "report_id": "bc5f08a8-d117-49d8-8e97-d815f0e631f6",
-  "category": "arbol_caido",
-  "lat": -0.1873,
-  "lon": -78.4872,
-  "description": "Árbol caído en un carril de la avenida Amazonas"
-}
-```
+| Operación | Contrato |
+|---|---|
+| `POST /v1/reports` | JWT. Devuelve `202` después del commit del reporte y su outbox. |
+| `GET /v1/incidents` | JWT. Vista derivada con ubicación, estado, conteo de usuarios y versión. |
+| `PATCH /v1/incidents/{id}` | JWT administrador. Actualiza con `expected_version` o devuelve `409`. |
+| `WS /v1/stream` | Primer mensaje JSON con `token`, `lat` y `lon`. Alertas de mejor esfuerzo para clientes conectados dentro de 1 km. |
 
-1. Envía el reporte autenticado. Debe devolver `202` con el mismo `report_id` y estado `pending`.
-2. Reenvía el mismo JSON. La respuesta debe coincidir.
-3. Cambia la descripción conservando el identificador. Debe devolver `409`.
-4. Retira la autorización y prueba de nuevo. Debe devolver `401`.
-
-## Verificación del avance
-
-En dos procesos locales se comprobó la generación de OpenAPI, JWT ausente o inválido (`401`), coordenadas inválidas (`422`), límite del cuerpo (`413`), cuatro envíos concurrentes con una sola fila (`202`), conflicto de contenido (`409`), servicio detenido (`503`) y persistencia tras reiniciar Reports. Se validó la configuración de Compose con `docker compose config --quiet`. La ejecución en contenedores queda por verificar.
-
-## Alcance frente al diseño
-
-Se usa SQLite como almacenamiento temporal de la demo. Quedan pendientes PostgreSQL/PostGIS, el outbox y RabbitMQ, el consumidor Incidents, la agrupación, el mapa y Alerts con WebSocket. El hito H1 del informe requiere que Incidents consuma un mensaje desde RabbitMQ. El flujo disponible llega hasta el registro durable en Reports.
+Reports almacena el reporte y su evento dentro de una transacción. El publicador usa confirmaciones AMQP y borra el evento pendiente después de confirmación. Incidents confirma la entrega después de guardar sus cambios en PostgreSQL. Combina observaciones de la misma categoría dentro de 100 m y 30 minutos, e incrementa la corroboración por usuarios distintos. La etiqueta de preparación para enero es `v0.2.0-lab`.

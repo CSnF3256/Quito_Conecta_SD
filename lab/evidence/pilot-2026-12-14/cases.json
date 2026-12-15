@@ -1,0 +1,109 @@
+[
+  {
+    "at": "2026-12-15T00:07:46.549829+00:00",
+    "case": "P1",
+    "users": 3,
+    "grouped_id": "78805d75-d928-4564-96ce-54faeea32b17",
+    "alert_ms": {
+      "2": 547.0,
+      "3": 593.0
+    },
+    "far_alerts": 0
+  },
+  {
+    "at": "2026-12-15T00:07:46.629738+00:00",
+    "case": "P6",
+    "statuses": [
+      200,
+      409
+    ],
+    "version": 4
+  },
+  {
+    "at": "2026-12-15T00:07:47.493973+00:00",
+    "case": "P3",
+    "stored_rows": 1,
+    "replays": 4,
+    "modified_status": 409
+  },
+  {
+    "at": "2026-12-15T00:07:47.545935+00:00",
+    "case": "P7-parcial",
+    "invalid_token": 401,
+    "citizen_admin_route": 403
+  },
+  {
+    "at": "2026-12-15T00:07:49.221185+00:00",
+    "case": "P2-fallo",
+    "service": "incidents",
+    "stage": "detenido"
+  },
+  {
+    "at": "2026-12-15T00:07:54.363808+00:00",
+    "case": "P2",
+    "accepted": 5,
+    "recovered": 5,
+    "lost": 0,
+    "rto_s": 5.14
+  },
+  {
+    "at": "2026-12-15T00:07:54.972929+00:00",
+    "case": "NET-fallo",
+    "service": "reports",
+    "network": "qc-enero-lab_messages",
+    "stage": "aislado"
+  },
+  {
+    "at": "2026-12-15T00:07:57.071817+00:00",
+    "case": "NET",
+    "accepted": 1,
+    "outbox_during": 1,
+    "recovered": 1,
+    "lost": 0,
+    "recovery_s": 2.093,
+    "correlation_id": "e3e49943-9ce0-4b50-a373-c66402702c73"
+  },
+  {
+    "at": "2026-12-15T00:08:03.870609+00:00",
+    "case": "P4",
+    "replay_id": "959145ac-ec03-4ad7-8a4e-0e866c8980d9",
+    "version_before": 1,
+    "version_after": 1
+  },
+  {
+    "at": "2026-12-15T00:08:09.445400+00:00",
+    "case": "P5",
+    "invalid_event_id": "712d67b7-ac95-4a6a-a88b-29c0facd993b",
+    "queue": "qc.invalid"
+  },
+  {
+    "at": "2026-12-15T00:08:10.549239+00:00",
+    "case": "DB-fallo",
+    "service": "db",
+    "stage": "detenido"
+  },
+  {
+    "at": "2026-12-15T00:08:16.703285+00:00",
+    "case": "DB",
+    "unavailable_status": 503,
+    "stored_during": 0,
+    "retry_status": 202
+  },
+  {
+    "at": "2026-12-15T00:08:46.804274+00:00",
+    "case": "P10-inicio",
+    "planned_seconds": 60,
+    "planned_rps": 10,
+    "clients": 20
+  },
+  {
+    "at": "2026-12-15T00:09:46.771284+00:00",
+    "case": "P10-piloto",
+    "planned_seconds": 60,
+    "requests": 600,
+    "success": 600,
+    "availability_pct": 100.0,
+    "p95_ms": 126.136,
+    "p99_ms": 150.426
+  }
+]

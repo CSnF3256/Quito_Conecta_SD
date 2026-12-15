@@ -1,0 +1,83 @@
+name: quitoconecta
+x-app: &app
+  image: quitoconecta-local:lab
+  build:
+    context: .
+    dockerfile: Dockerfile.distributed
+  init: true
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: 20m
+      max-file: "3"
+  healthcheck:
+    test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health',timeout=2).close()"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+x-auth: &auth
+  QC_JWT_SECRET: "${QC_JWT_SECRET:?Configura QC_JWT_SECRET}"
+x-worker: &worker
+  <<: *auth
+  QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
+  QC_AMQP_URL: amqp://qc:${QC_AMQP_PASSWORD:?Configura QC_AMQP_PASSWORD}@broker:5672/%2F
+services:
+  gateway:
+    <<: *app
+    command: python -m uvicorn quitoconecta.gateway:app --host 0.0.0.0
+    environment: *auth
+    ports: ["127.0.0.1:${QC_PORT:-8000}:8000"]
+    networks: [api]
+  reports:
+    <<: *app
+    command: python -m uvicorn quitoconecta.distributed_reports:app --host 0.0.0.0
+    environment: *worker
+    networks: [api, data, messages]
+  incidents:
+    <<: *app
+    command: python -m uvicorn quitoconecta.incidents:app --host 0.0.0.0
+    environment: *worker
+    networks: [api, data, messages]
+  alerts:
+    <<: *app
+    command: python -m uvicorn quitoconecta.alerts:app --host 0.0.0.0
+    environment: *worker
+    networks: [api, messages]
+  db:
+    image: postgis/postgis:16-3.5
+    environment:
+      POSTGRES_DB: qc
+      POSTGRES_USER: qc
+      POSTGRES_PASSWORD: "${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}"
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./infra/schema.sql:/docker-entrypoint-initdb.d/20-quitoconecta.sql:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U qc -d qc"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  broker:
+    image: rabbitmq:4.1-management
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: qc
+      RABBITMQ_DEFAULT_PASS: "${QC_AMQP_PASSWORD:?Configura QC_AMQP_PASSWORD}"
+    volumes: [broker:/var/lib/rabbitmq]
+    networks: [messages]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+networks:
+  api:
+  data:
+    internal: true
+  messages:
+    internal: true
+volumes:
+  data:
+  broker:
