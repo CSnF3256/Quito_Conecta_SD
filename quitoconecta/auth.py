@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
@@ -17,19 +18,32 @@ bearer = HTTPBearer(auto_error=False)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
 
-def verify(credentials: Credentials) -> tuple[str, str]:
+def decode_token(token: str) -> dict:
+    claims = jwt.decode(
+        token, signing_key(), algorithms=["HS256"],
+        audience="quitoconecta", issuer="quitoconecta-local",
+        options={"require": ["exp", "sub"]},
+    )
+    if not claims["sub"].strip():
+        raise jwt.InvalidTokenError("Empty subject")
+    return claims
+
+
+@dataclass(frozen=True)
+class Principal:
+    subject: str
+    token: str
+    role: str
+
+
+def verify(credentials: Credentials) -> Principal:
     if credentials is not None:
         try:
-            claims = jwt.decode(
-                credentials.credentials, signing_key(), algorithms=["HS256"],
-                audience="quitoconecta", issuer="quitoconecta-local",
-                options={"require": ["exp", "sub"]},
-            )
-            if claims["sub"].strip():
-                return claims["sub"], credentials.credentials
+            claims = decode_token(credentials.credentials)
+            return Principal(claims["sub"], credentials.credentials, claims.get("role", "citizen"))
         except jwt.InvalidTokenError:
             pass
     raise HTTPException(401, "Token ausente o inválido", headers={"WWW-Authenticate": "Bearer"})
 
 
-Identity = Annotated[tuple[str, str], Depends(verify)]
+Identity = Annotated[Principal, Depends(verify)]

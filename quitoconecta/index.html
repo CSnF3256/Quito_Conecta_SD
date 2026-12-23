@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuitoConecta · Incidencias viales</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #182c42; background: #eef3f8; font: 16px system-ui, sans-serif }
+header { background: #102946; color: white; padding: 24px max(24px,calc((100% - 1160px)/2)) }
+nav { display: flex; flex-wrap: wrap; gap: 14px }
+nav a { color: #d3e9ff }
+h1,h2,p { margin: 0 0 12px }
+h1 { font-size: 2rem }
+main { max-width: 1208px; margin: auto; padding: 24px; display: grid; grid-template-columns: 340px 1fr; gap: 20px }
+section { min-width: 0; background: white; border: 1px solid #cbdcd2; padding: 20px; border-radius: 14px }
+label { display: block; margin: 10px 0 }
+input,textarea,select,button { width: 100%; font: inherit; padding: 8px; margin-top: 4px; border: 1px solid #a0b9ac; border-radius: 6px }
+button { color: white; background: #1459a0; cursor: pointer }
+button:disabled { opacity: .55; cursor: wait }
+button:focus-visible,a:focus-visible { outline: 3px solid #e4a629; outline-offset: 2px }
+#map { height: clamp(320px,55vh,620px); border-radius: 8px; background: #dae8f5; margin-bottom: 12px }
+#feedback,#connection,#notice { overflow-wrap: anywhere }
+ul { padding-left: 20px }
+.coordinates { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.tools { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+details { margin: 0 0 16px }
+summary { cursor: pointer; font-weight: 650 }
+li { margin-block: 6px }
+li button { width: auto; margin-inline: 6px }
+.marker { display:grid; place-items:center; background:#1459a0; color:white; border:2px solid white; border-radius:50%; font-weight:700 }
+@media (max-width: 740px) { main { grid-template-columns: 1fr } }
+#viajes{grid-column:1/-1;scroll-margin-top:16px}
+#planner:not([hidden]){display:grid;grid-template-columns:minmax(285px,2fr) 3fr;gap:22px}
+#route-map{height:390px;background:#eef3f8;border-radius:12px}
+#viajes button{background:#09665f;border:0;padding:10px;font-weight:600}
+#viajes .minor{background:#e7f3f2;color:#12544f}
+#viajes .remove{background:#fff0ed;color:#982d20}
+#viajes input[type=checkbox]{width:auto;accent-color:#09665f}
+#viajes fieldset{border:1px solid #ccdce6;border-radius:9px;margin:10px 0;min-width:0}
+#viajes fieldset label{display:inline-block;margin:4px 6px 4px 0}
+.trip-row{padding:12px 0;border-bottom:1px solid #dce5eb;overflow-wrap:anywhere}
+.trip-row button{width:auto;margin:6px 5px 0 0;font-size:.9rem}
+#trip-msg{color:#124d4b;background:#e6f5f1;padding:12px;border-radius:8px}
+#trip-msg[data-error=true]{background:#fff0ed;color:#92251a}
+#viajes h3{margin:14px 0 8px}
+@media(max-width:760px){#planner:not([hidden]){grid-template-columns:1fr}#route-map{height:280px}}
+</style>
+<header><h1>QuitoConecta</h1><p>Consulta reportes viales y recibe avisos cercanos. Proyecto académico.</p>
+<nav aria-label="Navegación principal"><a href="#map">Mapa</a><a href="#report">Reportar</a><a href="#account">Mi cuenta</a><a href=#viajes>Mis viajes</a></nav></header>
+<main>
+<section>
+  <details id="account" open>
+    <summary>Mi cuenta</summary>
+    <form id="login">
+      <label>Usuario <input id="username" autocomplete="username" required pattern="[a-z0-9_.\-]{3,40}"></label>
+      <label>Contraseña <input id="password" autocomplete="current-password" type="password" minlength="12" maxlength="128" required></label>
+      <label>Nombre visible para registro <input id="display-name" maxlength="80" autocomplete="nickname"></label>
+      <button type="submit" value="login">Iniciar sesión</button>
+      <button type="submit" value="register">Crear cuenta</button>
+    </form>
+    <button id="logout" type="button" hidden>Cerrar sesión</button>
+    <button id="my-reports" type="button" hidden>Ver mis reportes</button>
+    <form id="profile" hidden>
+      <label>Nombre del perfil <input id="profile-name" maxlength="80" required></label>
+      <button type="submit">Guardar nombre</button>
+    </form>
+    <ul id="mine"></ul>
+    <p role="status" id="account-status"></p>
+    <details><summary>Acceso de laboratorio</summary><label>JWT de demostración <input id="token" type="password" autocomplete="off"></label></details>
+  </details>
+  <h2>Reportar incidencia</h2>
+  <form id="report">
+    <label>Categoría <select id="category"><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
+    <label>Descripción <textarea id="description" required maxlength="500"></textarea></label>
+    <div class="coordinates">
+      <label>Latitud <input id="lat" type="number" step="any" min="-90" max="90" value="-0.1873" required></label>
+      <label>Longitud <input id="lon" type="number" step="any" min="-180" max="180" value="-78.4872" required></label>
+    </div>
+    <button type="submit">Enviar reporte</button>
+    <button type="button" id="locate">Usar mi ubicación</button>
+    <label>Radio de alertas en metros <input id="radius" type="number" min="100" max="5000" value="1000" step="100"></label>
+    <button type="button" id="subscribe">Recibir alertas cerca de este punto</button>
+    <label>Categoría de alertas <select id="alert-category"><option value="">Todas</option><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
+    <button type="button" id="save-alerts">Guardar punto para alertas pendientes</button>
+    <button type="button" id="stop-alerts">Desactivar alertas</button>
+    <p id="feedback" role="status"></p>
+    <p id="connection" role="status"></p>
+  </form>
+</section>
+<section>
+  <h2>Mapa de incidencias</h2>
+  <p id="stats" role="status"></p>
+  <div id="map" aria-label="Mapa de Quito"></div>
+  <div class="tools">
+    <label>Buscar <input id="search" type="search" placeholder="Categoría o identificación"></label>
+    <label>Categoría <select id="filter-category"><option value="">Todas</option><option value="arbol_caido">Árbol caído</option><option value="accidente">Accidente</option><option value="cierre_vial">Cierre vial</option></select></label>
+    <label>Estado <select id="filter-status"><option value="">Todos</option><option value="open">Abierta</option><option value="confirmed">Confirmada</option><option value="resolved">Resuelta</option><option value="verifying">En verificación</option></select></label>
+    <label>Confianza <select id="filter-confidence"><option value="">Todos los niveles</option><option value="alta">Alta</option><option value="media">Media</option><option value="inicial">Inicial</option></select></label>
+    <label>Desde <input id="filter-date" type="date"></label>
+  </div>
+  <button type="button" id="refresh">Actualizar incidencias</button>
+  <p id="notice" role="status"></p>
+  <ul id="incidents"></ul>
+  <p id="history" role="status"></p>
+  <details id="moderation" hidden><summary>Panel de moderación</summary><button type="button" id="summary">Consultar totales por zona</button><ul id="moderation-rows"></ul></details>
+  <details><summary>Alertas recibidas</summary><button type="button" id="load-alerts">Cargar alertas guardadas</button><ul id="alerts"></ul></details>
+</section>
+<section id="viajes">
+<h2>Mis viajes</h2><p id="trip-msg" role="status">Inicia sesión para guardar lugares y recorridos.</p>
+<div id="planner" hidden>
+<div>
+<h3>1. Guarda tus lugares</h3>
+<form id="place-form">
+<label>Nombre del lugar<input id="place-name" required maxlength="70" placeholder="Casa, universidad…"></label>
+<div class="coordinates">
+<label>Latitud<input id="place-lat" type="number" step="any" min="-90" max="90" required></label>
+<label>Longitud<input id="place-lon" type="number" step="any" min="-180" max="180" required></label>
+</div>
+<div class="tools"><button>Guardar lugar</button><button type="reset" class="minor">Cancelar</button></div>
+</form>
+<div id="places-list"></div>
+<h3 id="trip-heading">2. Programa tu viaje</h3>
+<form id="trip-form">
+<label>Nombre del viaje<input id="trip-name" required maxlength="70" placeholder="Ida a clases"></label>
+<div class="coordinates">
+<label>Origen<select id="trip-from" required></select></label>
+<label>Destino<select id="trip-to" required></select></label>
+</div>
+<fieldset id="week"><legend>Días de salida</legend></fieldset>
+<div class="coordinates">
+<label>Hora de Quito<input type="time" id="leaves" value="12:00" required></label>
+<label>Minutos antes<input type="number" id="lead" min="1" max="180" value="30" required></label>
+<label>Radio en metros<input type="number" id="trip-radius" min="25" max="2000" value="250" required></label>
+<label>Usuarios distintos<select id="min-users"><option value="1">1 o más</option><option value="2">2 o más</option><option value="3">3 o más</option></select></label>
+</div>
+<fieldset id="trip-types"><legend>Incidentes · sin selección incluye todos</legend></fieldset>
+<label><input type="checkbox" id="trip-active" checked> Viaje activo</label>
+<label><input type="checkbox" id="trip-push"> Enviar también a mis dispositivos vinculados</label>
+<div class="tools"><button>Guardar viaje</button><button class="minor" type="reset">Cancelar</button></div>
+</form>
+</div>
+<div>
+<h3>Traza tu recorrido</h3>
+<p>Elige un lugar o añade puntos entre origen y destino. La línea une tus puntos sin seguir automáticamente las calles.</p>
+<label>Al pulsar el mapa<select id="draw-mode"><option value="place">Seleccionar lugar</option><option value="via">Añadir punto al recorrido</option></select></label>
+<div id="route-map"></div>
+<div class="tools"><button class="minor" id="undo-point">Deshacer punto</button><button class="minor" id="reverse-route">Invertir para regreso</button></div>
+<p id="point-count"></p>
+<h3>Viajes guardados</h3><div id="trip-list"></div>
+<div id="trip-hits" role="status"></div>
+<h3>Avisos de viaje</h3>
+<p>Para recibir avisos con la página cerrada, vincula este navegador y activa el envío en cada viaje. Usa un dispositivo personal.</p>
+<div class="tools"><button id="enable-push">Vincular navegador</button><button id="disable-push" class="minor">Desvincular</button></div>
+<div id="trip-alerts" aria-live="polite"></div>
+</div>
+</div>
+</section>
+</main>
+<script type="module">
+import {setupTrips} from '/trips.js';
+const element = id => document.getElementById(id);
+const coords = () => ({lat: element('lat').valueAsNumber, lon: element('lon').valueAsNumber});
+let session;
+let rows = [];
+const accessToken = () => session?.access_token || element('token').value.trim();
+const auth = () => ({Authorization: 'Bearer ' + accessToken()});
+const labels = {arbol_caido: 'Árbol caído', accidente: 'Accidente', cierre_vial: 'Cierre vial'};
+const planner = setupTrips(auth, labels);
+const map = window.L?.map('map').setView([-0.1873, -78.4872], 13);
+const markers = map && L.layerGroup().addTo(map);
+if (map) {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+  map.on('click', ({latlng}) => {
+    element('lat').value = latlng.lat.toFixed(6);
+    element('lon').value = latlng.lng.toFixed(6);
+  });
+}
+let pending;
+let socket;
+let retry;
+let alertIds = new Set();
+const statusLabels = {open:'Abierta', resolved:'Resuelta', confirmed:'Confirmada', verifying:'En verificación', pending:'Pendiente', dismissed:'Descartada'};
+const initials = {arbol_caido:'Á', accidente:'A', cierre_vial:'C'};
+function render() {
+  element('incidents').replaceChildren();
+  markers?.clearLayers();
+  element('stats').textContent = rows.filter(row => !['resolved','dismissed'].includes(row.status)).length +
+    ' activas · ' + rows.filter(row => row.status === 'confirmed').length + ' confirmadas';
+  const query = element('search').value.trim().toLowerCase();
+  for (const incident of rows) {
+    if (element('filter-category').value && element('filter-category').value !== incident.category) continue;
+    if (element('filter-status').value && element('filter-status').value !== incident.status) continue;
+    if (element('filter-confidence').value && element('filter-confidence').value !== incident.confidence) continue;
+    if (element('filter-date').value && new Date(incident.observed_at) < new Date(element('filter-date').value + 'T00:00:00')) continue;
+    if (query && ![incident.id, labels[incident.category]].some(value => value.toLowerCase().includes(query))) continue;
+    const row = document.createElement('li');
+    const label = labels[incident.category] + ' · ' + statusLabels[incident.status] +
+      ' · confianza ' + incident.confidence + ' · ' + incident.reports + ' reporte(s)';
+    row.append(label);
+    const details = document.createElement('button');
+    details.textContent = 'Historial';
+    details.onclick = async () => {
+      try {
+        const response = await fetch('/v1/incidents/' + incident.id + '/history', {headers:auth()});
+        if (!response.ok) throw Error('Historial no disponible.');
+        const updates = await response.json();
+        element('history').textContent = label + ' · ' + new Date(incident.observed_at).toLocaleString() +
+          ' · ' + updates.map(item => statusLabels[item.status] + ' v' + item.version).join(', ');
+      } catch (error) { element('history').textContent = error.message; }
+    };
+    row.append(details);
+    if (['moderator','admin'].includes(session?.role)) {
+      for (const status of ['confirmed','resolved','dismissed']) {
+        if (['resolved','dismissed'].includes(incident.status) || incident.status === status) continue;
+        const action = document.createElement('button');
+        action.textContent = statusLabels[status];
+        action.onclick = async () => {
+          try {
+            const response = await fetch('/v1/incidents/' + incident.id, {method:'PATCH',
+              headers:{...auth(),'Content-Type':'application/json'},
+              body:JSON.stringify({status,expected_version:incident.version})});
+            if (!response.ok) throw Error((await response.json()).detail);
+            await refresh();
+          } catch (error) { element('notice').textContent = error.message; }
+        };
+        row.append(action);
+      }
+    }
+    element('incidents').append(row);
+    if (markers) {
+      const icon = L.divIcon({className:'marker', html:initials[incident.category], iconSize:[28,28]});
+      L.marker([incident.lat,incident.lon],{icon,title:label}).bindPopup(label).addTo(markers);
+    }
+  }
+}
+for (const id of ['search','filter-category','filter-status','filter-confidence','filter-date']) element(id).addEventListener('input', render);
+async function refresh() {
+  try {
+    const response = await fetch('/v1/incidents', {headers: auth()});
+    if (!response.ok) throw Error('No se pudo actualizar (' + response.status + ').');
+    rows = await response.json();
+    render();
+    element('notice').textContent = rows.length ? '' : 'Aún no hay incidencias.';
+  } catch (error) {
+    element('notice').textContent = error.message + ' Los datos visibles pueden estar desactualizados.';
+  }
+}
+element('refresh').onclick = refresh;
+element('login').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  const credentials = {username:element('username').value, password:element('password').value};
+  try {
+    if (button.value === 'register') {
+      const response = await fetch('/v1/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...credentials,display_name:element('display-name').value})});
+      if (!response.ok) throw Error((await response.json()).detail);
+    }
+    const response = await fetch('/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(credentials)});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail);
+    session = result;
+    planner.start();
+    element('login').reset();
+    element('login').hidden = true;
+    element('logout').hidden = false;
+    element('my-reports').hidden = false;
+    element('profile').hidden = false;
+    element('moderation').hidden = !['moderator','admin'].includes(session.role);
+    element('account-status').textContent = 'Sesión activa · ' + credentials.username;
+    const profile = await fetch('/v1/me',{headers:auth()});
+    if (profile.ok) element('profile-name').value = (await profile.json()).display_name;
+    await refresh();
+  } catch (error) { element('account-status').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+element('logout').onclick = async () => {
+  try {
+    const response = await fetch('/v1/auth/logout',{method:'POST',headers:auth()});
+    if (!response.ok && response.status !== 401) throw Error('No se pudo cerrar la sesión en el servidor.');
+  } catch (error) { element('account-status').textContent = error.message; return; }
+  session = undefined;
+  planner.stop();
+  clearTimeout(retry);
+  const previous = socket;
+  socket = undefined;
+  previous?.close();
+  rows = [];
+  render();
+  element('login').hidden = false;
+  element('logout').hidden = true;
+  element('my-reports').hidden = true;
+  element('profile').hidden = true;
+  element('moderation').hidden = true;
+  element('moderation-rows').replaceChildren();
+  for (const id of ['mine','history','connection','feedback','alerts','notice']) element(id).replaceChildren();
+  element('account-status').textContent = 'Sesión cerrada.';
+};
+element('summary').onclick = async () => {
+  try {
+    const response = await fetch('/v1/moderation/summary',{headers:auth()});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('moderation-rows').replaceChildren(...(await response.json()).map(row => {
+      const item = document.createElement('li');
+      item.textContent = row.zone + ' · ' + labels[row.category] + ' · ' + statusLabels[row.status] + ' · ' + row.total;
+      return item;
+    }));
+  } catch (error) { element('notice').textContent = error.message; }
+};
+element('profile').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const response = await fetch('/v1/me',{method:'PATCH',headers:{...auth(),'Content-Type':'application/json'},
+      body:JSON.stringify({display_name:element('profile-name').value})});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('account-status').textContent = 'Perfil guardado.';
+  } catch (error) { element('account-status').textContent = error.message; }
+};
+element('my-reports').onclick = async () => {
+  try {
+    const response = await fetch('/v1/reports',{headers:auth()});
+    if (!response.ok) throw Error('Reportes no disponibles.');
+    const reports = await response.json();
+    element('mine').replaceChildren(...reports.map(report => {
+      const item = document.createElement('li');
+      item.textContent = report.payload.description + (report.published ? ' · Publicado' : ' · Pendiente de publicación');
+      return item;
+    }));
+    element('account-status').textContent = reports.length ? 'Mis reportes' : 'Todavía no tienes reportes.';
+  } catch (error) { element('account-status').textContent = error.message; }
+};
+element('locate').onclick = () => {
+  if (!navigator.geolocation) { element('feedback').textContent = 'Geolocalización no disponible.'; return; }
+  navigator.geolocation.getCurrentPosition(({coords: position}) => {
+    element('lat').value = position.latitude.toFixed(6);
+    element('lon').value = position.longitude.toFixed(6);
+    map?.setView([position.latitude,position.longitude],15);
+  }, () => { element('feedback').textContent = 'Puedes seleccionar el punto en el mapa.'; }, {timeout:8000});
+};
+element('report').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('button[type=submit]');
+  const body = JSON.stringify({...coords(), category: element('category').value, description: element('description').value});
+  if (pending?.body !== body) pending = {body, id: crypto.randomUUID()};
+  button.disabled = true;
+  try {
+    const response = await fetch('/v1/reports', {
+      method: 'POST', headers: {...auth(), 'Content-Type': 'application/json'},
+      body: JSON.stringify({...JSON.parse(body), report_id: pending.id})
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail);
+    element('feedback').textContent = 'Reporte recibido. Procesamiento pendiente.';
+    pending = undefined;
+    setTimeout(refresh, 1000);
+  } catch (error) {
+    element('feedback').textContent = 'Error al enviar. ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+function subscribe(subscription) {
+  const active = new WebSocket(location.origin.replace(/^http/, 'ws') + '/v1/stream');
+  socket = active;
+  let subscribed = false;
+  active.onopen = () => active.send(JSON.stringify(subscription));
+  active.onmessage = ({data}) => {
+    const message = JSON.parse(data);
+    if (message.type === 'subscribed') {
+      subscribed = true;
+      element('connection').textContent = 'Recibiendo alertas dentro de 1 km.';
+      refresh();
+    } else if (!alertIds.has(message.event_id)) {
+      if (alertIds.size >= 1024) alertIds = new Set();
+      alertIds.add(message.event_id);
+      element('feedback').textContent = 'Alerta cercana · ' + labels[message.category] + ' · ' + message.users + ' usuarios';
+      const item = document.createElement('li');
+      item.textContent = element('feedback').textContent;
+      element('alerts').prepend(item);
+      if (element('alerts').children.length > 30) element('alerts').lastElementChild.remove();
+      refresh();
+    }
+  };
+  active.onclose = () => {
+    if (socket !== active) return;
+    element('connection').textContent = subscribed ? 'Reconectando alertas…' : 'No se pudo conectar. Revisa el token e inténtalo nuevamente.';
+    if (subscribed) retry = setTimeout(() => subscribe(subscription), 1000);
+  };
+}
+const alertSettings = () => ({...coords(), radius_m:element('radius').valueAsNumber,
+  categories:element('alert-category').value ? [element('alert-category').value] : []});
+element('subscribe').onclick = () => {
+  if (!accessToken()) { element('connection').textContent = 'Inicia sesión para recibir alertas.'; return; }
+  if (!element('lat').reportValidity() || !element('lon').reportValidity() || !element('radius').reportValidity()) return;
+  clearTimeout(retry);
+  socket?.close();
+  subscribe({...alertSettings(), token: accessToken()});
+};
+element('save-alerts').onclick = async () => {
+  if (!element('lat').reportValidity() || !element('lon').reportValidity() || !element('radius').reportValidity()) return;
+  try {
+    const response = await fetch('/v1/alerts/preferences',{method:'PUT',headers:{...auth(),'Content-Type':'application/json'},
+      body:JSON.stringify(alertSettings())});
+    if (!response.ok) throw Error((await response.json()).detail);
+    element('connection').textContent = 'Punto guardado. Las alertas pendientes aparecerán en tu historial.';
+  } catch (error) { element('connection').textContent = error.message; }
+};
+element('stop-alerts').onclick = async () => {
+  try {
+    const response = await fetch('/v1/alerts/preferences',{method:'DELETE',headers:auth()});
+    if (!response.ok) throw Error('No se pudieron desactivar las alertas.');
+    clearTimeout(retry);
+    const previous = socket;
+    socket = undefined;
+    previous?.close();
+    element('connection').textContent = 'Alertas desactivadas.';
+  } catch (error) { element('connection').textContent = error.message; }
+};
+element('load-alerts').onclick = async () => {
+  try {
+    const response = await fetch('/v1/alerts',{headers:auth()});
+    if (!response.ok) throw Error('No se pudieron consultar las alertas.');
+    const history = await response.json();
+    element('alerts').replaceChildren(...history.map(entry => {
+      const item = document.createElement('li');
+      item.textContent = (entry.payload.trip_name ? entry.payload.trip_name + ' - ' : '') + labels[entry.payload.category] + ' · ' + new Date(entry.received_at).toLocaleString();
+      if (!entry.read_at) {
+        const button = document.createElement('button');
+        button.textContent = 'Marcar como leída';
+        button.onclick = async () => {
+          try {
+            const updated = await fetch('/v1/alerts/' + entry.event_id + '/read',{method:'PATCH',headers:auth()});
+            if (!updated.ok || !(await updated.json()).updated) throw Error('No se pudo actualizar la alerta.');
+            button.remove();
+          } catch (error) { element('notice').textContent = error.message; }
+        };
+        item.append(button);
+      }
+      return item;
+    }));
+    if (!history.length) element('notice').textContent = 'Sin alertas guardadas.';
+  } catch (error) { element('notice').textContent = error.message; }
+};
+</script>
+</html>

@@ -1,0 +1,46 @@
+x-tracing: &tracing
+  QC_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+  QC_TRACE_RATIO: "${QC_TRACE_RATIO:-1}"
+services:
+  gateway:
+    environment: *tracing
+  reports:
+    environment: *tracing
+  incidents:
+    environment: *tracing
+  alerts:
+    environment: *tracing
+  broker:
+    environment:
+      RABBITMQ_PLUGINS: rabbitmq_management rabbitmq_prometheus
+    volumes:
+      - ./infra/rabbitmq-plugins:/etc/rabbitmq/enabled_plugins:ro
+  jaeger:
+    image: jaegertracing/jaeger:2.11.0
+    networks: [api]
+    ports: ["127.0.0.1:${QC_JAEGER_PORT:-16686}:16686"]
+    mem_limit: 512m
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.retention.time=24h"]
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - metrics:/prometheus
+    networks: [api, messages]
+    mem_limit: 512m
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${QC_GRAFANA_PASSWORD:?Configura QC_GRAFANA_PASSWORD}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/datasource.yml:/etc/grafana/provisioning/datasources/qc.yml:ro
+      - ./infra/grafana/provider.yml:/etc/grafana/provisioning/dashboards/qc.yml:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    networks: [api]
+    ports: ["127.0.0.1:${QC_GRAFANA_PORT:-3000}:3000"]
+    mem_limit: 512m
+volumes:
+  metrics:
+  grafana:
