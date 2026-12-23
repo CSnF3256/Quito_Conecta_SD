@@ -22,7 +22,6 @@ x-auth: &auth
   QC_JWT_SECRET: "${QC_JWT_SECRET:?Configura QC_JWT_SECRET}"
 x-worker: &worker
   <<: *auth
-  QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
   QC_AMQP_URL: amqp://qc:${QC_AMQP_PASSWORD:?Configura QC_AMQP_PASSWORD}@broker:5672/%2F
 services:
   gateway:
@@ -30,7 +29,8 @@ services:
     command: python -m uvicorn quitoconecta.gateway:app --host 0.0.0.0 --no-proxy-headers --ws-max-size 16384
     environment:
       <<: *auth
-      QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
+      QC_DATABASE_URL: postgresql://qc_gateway@db:5432/qc
+    volumes: [gateway_key:/run/qc:ro]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -39,7 +39,10 @@ services:
   reports:
     <<: *app
     command: python -m uvicorn quitoconecta.distributed_reports:app --host 0.0.0.0
-    environment: *worker
+    environment:
+      <<: *worker
+      QC_DATABASE_URL: postgresql://qc_reports@db:5432/qc
+    volumes: [reports_key:/run/qc:ro]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -47,7 +50,10 @@ services:
   incidents:
     <<: *app
     command: python -m uvicorn quitoconecta.incidents:app --host 0.0.0.0
-    environment: *worker
+    environment:
+      <<: *worker
+      QC_DATABASE_URL: postgresql://qc_incidents@db:5432/qc
+    volumes: [incidents_key:/run/qc:ro]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -55,7 +61,10 @@ services:
   alerts:
     <<: *app
     command: python -m uvicorn quitoconecta.alerts:app --host 0.0.0.0
-    environment: *worker
+    environment:
+      <<: *worker
+      QC_DATABASE_URL: postgresql://qc_alerts@db:5432/qc
+    volumes: [alerts_key:/run/qc:ro]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -63,8 +72,9 @@ services:
   trips:
     <<: *app
     command: python -m quitoconecta.scheduler
+    volumes: [trips_key:/run/qc:ro]
     environment:
-      QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
+      QC_DATABASE_URL: postgresql://qc_trips@db:5432/qc
       QC_PUSH_CONTACT: "${QC_PUSH_CONTACT:-https://github.com/CSnF3256/Quito_Conecta_SD}"
     depends_on:
       migrate:
@@ -93,7 +103,7 @@ services:
       retries: 15
   migrate:
     image: postgis/postgis:16-3.5
-    entrypoint: ["psql", "-h", "db", "-U", "qc", "-d", "qc", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql", "-f", "/trips.sql"]
+    entrypoint: ["psql", "-h", "db", "-U", "qc", "-d", "qc", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql", "-f", "/trips.sql", "-f", "/roles.sql"]
     environment:
       PGPASSWORD: "${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}"
     depends_on:
@@ -102,6 +112,12 @@ services:
     volumes:
       - ./infra/002-accounts.sql:/migration.sql:ro
       - ./infra/003-trips.sql:/trips.sql:ro
+      - ./infra/004-roles.sql:/roles.sql:ro
+      - gateway_key:/secrets/gateway
+      - reports_key:/secrets/reports
+      - incidents_key:/secrets/incidents
+      - alerts_key:/secrets/alerts
+      - trips_key:/secrets/trips
     networks: [data]
   broker:
     image: rabbitmq:4.1-management
@@ -124,5 +140,10 @@ networks:
   messages:
     internal: true
 volumes:
+  gateway_key:
+  reports_key:
+  incidents_key:
+  alerts_key:
+  trips_key:
   data:
   broker:

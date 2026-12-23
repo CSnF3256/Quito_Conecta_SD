@@ -1,5 +1,7 @@
 import json
 import logging
+from pathlib import Path
+from random import uniform
 import os
 from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
@@ -30,7 +32,9 @@ def database():
     span = (TRACER.start_as_current_span("postgres.connect", kind=SpanKind.CLIENT)
             if get_current_span().is_recording() else nullcontext())
     with span:
-        return psycopg.connect(os.environ["QC_DATABASE_URL"], connect_timeout=2,
+        secret = Path("/run/qc/password")
+        credentials = {"password": secret.read_text().strip()} if secret.exists() else {}
+        return psycopg.connect(os.environ["QC_DATABASE_URL"], connect_timeout=2, **credentials,
                                options="-c statement_timeout=2000 -c lock_timeout=1500")
 
 
@@ -84,6 +88,7 @@ def publish(ch, exchange, key, payload):
 
 
 def broker_loop(stop, operation):
+    delay = 0.5
     while not stop.is_set():
         connection = None
         try:
@@ -93,9 +98,11 @@ def broker_loop(stop, operation):
                 connection.process_data_events(time_limit=0)
                 if not operation(ch):
                     stop.wait(0.15)
+                delay = 0.5
         except (pika.exceptions.AMQPError, psycopg.Error, OSError) as error:
             log("dependency_unavailable", error=type(error).__name__)
-            stop.wait(0.5)
+            stop.wait(uniform(delay / 2, delay))
+            delay = min(delay * 2, 8)
         finally:
             if connection is not None and connection.is_open:
                 try:

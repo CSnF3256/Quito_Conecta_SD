@@ -166,9 +166,15 @@ async def stream(socket: WebSocket):
 
             async def send_client():
                 async for message in upstream:
+                    await run_in_threadpool(session_claims, frame["token"])
                     await socket.send_text(message)
 
-            tasks = [asyncio.create_task(send_upstream()), asyncio.create_task(send_client())]
+            async def check_session():
+                while True:
+                    await asyncio.sleep(15)
+                    await run_in_threadpool(session_claims, frame["token"])
+
+            tasks = [asyncio.create_task(fn()) for fn in (send_upstream, send_client, check_session)]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
