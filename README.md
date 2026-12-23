@@ -2,6 +2,18 @@
 
 Prototipo académico distribuido para registrar, corroborar y visualizar reportes viales sintéticos de Quito. El [informe técnico del laboratorio](lab/INFORME.md) conserva la evidencia de diciembre. La [guía de demostración](docs/demo-guide.md) cubre la ampliación con cuentas, auditoría, alertas guardadas y telemetría.
 
+## Viajes preventivos
+
+Si ya usas la aplicación, conserva el mismo proyecto Compose y las contraseñas de tu archivo `.env`. Vuelve a ejecutar el arranque con `--build` para desplegar la nueva imagen y la migración 003. El lanzador de Joel usa el proyecto `qc-joel-56408df`. No hace falta eliminar volúmenes.
+
+1. Crea una cuenta ficticia e ingresa a **Mis viajes**. Guarda dos lugares mediante clics en el mapa o coordenadas.
+2. Selecciona origen y destino. Elige **Añadir punto al recorrido** y pulsa en cada giro de la ruta. Los segmentos son rectos. Para guardar la vuelta, edita la ida, invierte el recorrido y cambia la hora.
+3. Configura los días, hora de Quito, anticipación, radio y categorías. Activa el viaje y guarda. **Ver ruta e incidentes** muestra afectaciones actuales incluso fuera del horario.
+4. Para probarlo, configura la salida para dentro de diez minutos, el día de esa salida y quince minutos de anticipación. Reporta un accidente sobre la línea desde otra cuenta. Con el mínimo de un usuario, revisa la bandeja en el siguiente minuto.
+5. Para avisos con la pestaña cerrada, vincula un navegador personal y activa la opción de envío del viaje. Desvincúlalo antes de compartir el equipo. Cerrar sesión conserva la suscripción. Web Push requiere permiso, contexto seguro (HTTPS o loopback), conexión a Internet y compatibilidad del navegador.
+
+Consulta [arquitectura, pruebas y límites](docs/viajes.md).
+
 ## Arranque local
 
 Requiere Docker Desktop en modo de contenedores Linux con Compose. En PowerShell, abre una terminal en la raíz:
