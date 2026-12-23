@@ -17,12 +17,25 @@ from websockets.exceptions import WebSocketException
 from .accounts import ActiveIdentity, router, session_claims
 from .contracts import Accepted, LimitedReportRoute, REPORT_ERRORS, Report, Update, service
 from .resilience import Circuit, RateLimit
+from .trips import router as trip_router
 from .runtime import database, database_error, log
 
 app = service("Gateway")
 app.add_middleware(LimitedReportRoute)
 app.add_middleware(RateLimit)
 app.include_router(router)
+app.include_router(trip_router)
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    return FileResponse(Path(__file__).with_name("sw.js"), media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/trips.js", include_in_schema=False)
+def trip_script():
+    return FileResponse(Path(__file__).with_name("trips.js"), media_type="application/javascript")
 app.add_exception_handler(psycopg.Error, database_error)
 
 

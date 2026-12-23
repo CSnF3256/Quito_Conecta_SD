@@ -8,3 +8,6 @@ opentelemetry-instrumentation-fastapi==0.60b1
 opentelemetry-instrumentation-httpx==0.60b1
 prometheus-client>=0.22,<1
 argon2-cffi>=25,<26
+pywebpush>=2.0.3,<3
+py-vapid>=1.9,<2
+cryptography>=43

@@ -31,9 +31,24 @@ li { margin-block: 6px }
 li button { width: auto; margin-inline: 6px }
 .marker { display:grid; place-items:center; background:#1459a0; color:white; border:2px solid white; border-radius:50%; font-weight:700 }
 @media (max-width: 740px) { main { grid-template-columns: 1fr } }
+#viajes{grid-column:1/-1;scroll-margin-top:16px}
+#planner:not([hidden]){display:grid;grid-template-columns:minmax(285px,2fr) 3fr;gap:22px}
+#route-map{height:390px;background:#eef3f8;border-radius:12px}
+#viajes button{background:#09665f;border:0;padding:10px;font-weight:600}
+#viajes .minor{background:#e7f3f2;color:#12544f}
+#viajes .remove{background:#fff0ed;color:#982d20}
+#viajes input[type=checkbox]{width:auto;accent-color:#09665f}
+#viajes fieldset{border:1px solid #ccdce6;border-radius:9px;margin:10px 0;min-width:0}
+#viajes fieldset label{display:inline-block;margin:4px 6px 4px 0}
+.trip-row{padding:12px 0;border-bottom:1px solid #dce5eb;overflow-wrap:anywhere}
+.trip-row button{width:auto;margin:6px 5px 0 0;font-size:.9rem}
+#trip-msg{color:#124d4b;background:#e6f5f1;padding:12px;border-radius:8px}
+#trip-msg[data-error=true]{background:#fff0ed;color:#92251a}
+#viajes h3{margin:14px 0 8px}
+@media(max-width:760px){#planner:not([hidden]){grid-template-columns:1fr}#route-map{height:280px}}
 </style>
 <header><h1>QuitoConecta</h1><p>Consulta reportes viales y recibe avisos cercanos. Proyecto académico.</p>
-<nav aria-label="Navegación principal"><a href="#map">Mapa</a><a href="#report">Reportar</a><a href="#account">Mi cuenta</a></nav></header>
+<nav aria-label="Navegación principal"><a href="#map">Mapa</a><a href="#report">Reportar</a><a href="#account">Mi cuenta</a><a href=#viajes>Mis viajes</a></nav></header>
 <main>
 <section>
   <details id="account" open>
@@ -92,8 +107,59 @@ li button { width: auto; margin-inline: 6px }
   <details id="moderation" hidden><summary>Panel de moderación</summary><button type="button" id="summary">Consultar totales por zona</button><ul id="moderation-rows"></ul></details>
   <details><summary>Alertas recibidas</summary><button type="button" id="load-alerts">Cargar alertas guardadas</button><ul id="alerts"></ul></details>
 </section>
+<section id="viajes">
+<h2>Mis viajes</h2><p id="trip-msg" role="status">Inicia sesión para guardar lugares y recorridos.</p>
+<div id="planner" hidden>
+<div>
+<h3>1. Guarda tus lugares</h3>
+<form id="place-form">
+<label>Nombre del lugar<input id="place-name" required maxlength="70" placeholder="Casa, universidad…"></label>
+<div class="coordinates">
+<label>Latitud<input id="place-lat" type="number" step="any" min="-90" max="90" required></label>
+<label>Longitud<input id="place-lon" type="number" step="any" min="-180" max="180" required></label>
+</div>
+<div class="tools"><button>Guardar lugar</button><button type="reset" class="minor">Cancelar</button></div>
+</form>
+<div id="places-list"></div>
+<h3 id="trip-heading">2. Programa tu viaje</h3>
+<form id="trip-form">
+<label>Nombre del viaje<input id="trip-name" required maxlength="70" placeholder="Ida a clases"></label>
+<div class="coordinates">
+<label>Origen<select id="trip-from" required></select></label>
+<label>Destino<select id="trip-to" required></select></label>
+</div>
+<fieldset id="week"><legend>Días de salida</legend></fieldset>
+<div class="coordinates">
+<label>Hora de Quito<input type="time" id="leaves" value="12:00" required></label>
+<label>Minutos antes<input type="number" id="lead" min="1" max="180" value="30" required></label>
+<label>Radio en metros<input type="number" id="trip-radius" min="25" max="2000" value="250" required></label>
+<label>Usuarios distintos<select id="min-users"><option value="1">1 o más</option><option value="2">2 o más</option><option value="3">3 o más</option></select></label>
+</div>
+<fieldset id="trip-types"><legend>Incidentes · sin selección incluye todos</legend></fieldset>
+<label><input type="checkbox" id="trip-active" checked> Viaje activo</label>
+<label><input type="checkbox" id="trip-push"> Enviar también a mis dispositivos vinculados</label>
+<div class="tools"><button>Guardar viaje</button><button class="minor" type="reset">Cancelar</button></div>
+</form>
+</div>
+<div>
+<h3>Traza tu recorrido</h3>
+<p>Elige un lugar o añade puntos entre origen y destino. La línea une tus puntos sin seguir automáticamente las calles.</p>
+<label>Al pulsar el mapa<select id="draw-mode"><option value="place">Seleccionar lugar</option><option value="via">Añadir punto al recorrido</option></select></label>
+<div id="route-map"></div>
+<div class="tools"><button class="minor" id="undo-point">Deshacer punto</button><button class="minor" id="reverse-route">Invertir para regreso</button></div>
+<p id="point-count"></p>
+<h3>Viajes guardados</h3><div id="trip-list"></div>
+<div id="trip-hits" role="status"></div>
+<h3>Avisos de viaje</h3>
+<p>Para recibir avisos con la página cerrada, vincula este navegador y activa el envío en cada viaje. Usa un dispositivo personal.</p>
+<div class="tools"><button id="enable-push">Vincular navegador</button><button id="disable-push" class="minor">Desvincular</button></div>
+<div id="trip-alerts" aria-live="polite"></div>
+</div>
+</div>
+</section>
 </main>
 <script type="module">
+import {setupTrips} from '/trips.js';
 const element = id => document.getElementById(id);
 const coords = () => ({lat: element('lat').valueAsNumber, lon: element('lon').valueAsNumber});
 let session;
@@ -101,6 +167,7 @@ let rows = [];
 const accessToken = () => session?.access_token || element('token').value.trim();
 const auth = () => ({Authorization: 'Bearer ' + accessToken()});
 const labels = {arbol_caido: 'Árbol caído', accidente: 'Accidente', cierre_vial: 'Cierre vial'};
+const planner = setupTrips(auth, labels);
 const map = window.L?.map('map').setView([-0.1873, -78.4872], 13);
 const markers = map && L.layerGroup().addTo(map);
 if (map) {
@@ -198,6 +265,7 @@ element('login').onsubmit = async event => {
     const result = await response.json();
     if (!response.ok) throw Error(result.detail);
     session = result;
+    planner.start();
     element('login').reset();
     element('login').hidden = true;
     element('logout').hidden = false;
@@ -217,6 +285,7 @@ element('logout').onclick = async () => {
     if (!response.ok && response.status !== 401) throw Error('No se pudo cerrar la sesión en el servidor.');
   } catch (error) { element('account-status').textContent = error.message; return; }
   session = undefined;
+  planner.stop();
   clearTimeout(retry);
   const previous = socket;
   socket = undefined;
@@ -359,7 +428,7 @@ element('load-alerts').onclick = async () => {
     const history = await response.json();
     element('alerts').replaceChildren(...history.map(entry => {
       const item = document.createElement('li');
-      item.textContent = labels[entry.payload.category] + ' · ' + new Date(entry.received_at).toLocaleString();
+      item.textContent = (entry.payload.trip_name ? entry.payload.trip_name + ' - ' : '') + labels[entry.payload.category] + ' · ' + new Date(entry.received_at).toLocaleString();
       if (!entry.read_at) {
         const button = document.createElement('button');
         button.textContent = 'Marcar como leída';

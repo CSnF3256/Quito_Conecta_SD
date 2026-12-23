@@ -2,6 +2,7 @@
 import os
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -45,6 +46,52 @@ def test_alert_inbox_persists_without_websocket():
         assert client.patch(path, headers=first).json() == {"updated":True}
         assert client.get("/v1/alerts", headers=first).json()[0]["read_at"] is not None
         assert client.delete("/v1/alerts/preferences", headers=first).json() == {"enabled":False}
+
+
+def test_scheduled_trip():
+    with httpx.Client(base_url=BASE, timeout=8, trust_env=False) as client:
+        first, other = account_session(client), account_session(client)
+        lat = -.11 - secrets.randbelow(4000)/100000
+        ids = []
+        for name, lon in [("A", -78.51), ("B", -78.47)]:
+            result = client.post("/v1/places", headers=first, json=dict(name=name, lat=lat, lon=lon))
+            assert result.status_code == 201, result.text
+            ids.append(result.json()["id"])
+        when = datetime.now(timezone(timedelta(hours=-5))) + timedelta(minutes=10)
+        data = dict(name="Prueba", origin=ids[0], destination=ids[1], weekdays=[when.isoweekday()],
+                    departure=when.strftime("%H:%M"), via=[dict(lat=lat-.01, lon=-78.49)],
+                    lead_minutes=15, radius_m=60, categories=["accidente"], active=False)
+        assert client.post("/v1/trips", headers=other, json=data).status_code == 422
+        result = client.post("/v1/trips", headers=first, json=data)
+        assert result.status_code == 201, result.text
+        path = "/v1/trips/" + result.json()["id"]
+        assert client.get(path+"/incidents", headers=other).status_code == 404
+        assert client.delete(path, headers=other).status_code == 404
+        assert client.delete("/v1/places/"+ids[0], headers=first).status_code == 409
+        assert client.get("/v1/push/key", headers=first).json()["key"]
+        for offset in (0, -.01):
+            payload = dict(lat=lat+offset, lon=-78.49, report_id=str(uuid4()),
+                           category="accidente", description="Prueba de trayecto")
+            assert client.post("/v1/reports", headers=other, json=payload).status_code == 202
+        for _ in range(30):
+            hits = client.get(path+"/incidents", headers=first).json()
+            if hits:
+                break
+            time.sleep(1)
+        assert len(hits) == 1 and abs(hits[0]["lat"]-lat+.01) < .001, hits
+        assert not client.get("/v1/alerts", headers=first).json()
+        assert client.put(path, headers=first, json=data | {"active": True}).status_code == 200
+        for _ in range(35):
+            if client.get("/v1/alerts", headers=first).json():
+                break
+            time.sleep(1)
+        time.sleep(12)
+        alert, = client.get("/v1/alerts", headers=first).json()
+        assert alert["payload"]["trip_name"] == "Prueba"
+        assert client.get("/v1/alerts", headers=other).json() == []
+        assert client.delete(path, headers=first).status_code == 200
+        for pid in ids:
+            assert client.delete("/v1/places/"+pid, headers=first).status_code == 200
 
 
 def test_citizen_report_and_distributed_trace():

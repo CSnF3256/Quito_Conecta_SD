@@ -60,6 +60,21 @@ services:
       migrate:
         condition: service_completed_successfully
     networks: [api, data, messages]
+  trips:
+    <<: *app
+    command: python -m quitoconecta.scheduler
+    environment:
+      QC_DATABASE_URL: postgresql://qc:${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}@db:5432/qc
+      QC_PUSH_CONTACT: "${QC_PUSH_CONTACT:-https://github.com/CSnF3256/Quito_Conecta_SD}"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [api, data]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/heartbeat').st_mtime < 90"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
   db:
     image: postgis/postgis:16-3.5
     environment:
@@ -78,7 +93,7 @@ services:
       retries: 15
   migrate:
     image: postgis/postgis:16-3.5
-    entrypoint: ["psql", "-h", "db", "-U", "qc", "-d", "qc", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql"]
+    entrypoint: ["psql", "-h", "db", "-U", "qc", "-d", "qc", "-v", "ON_ERROR_STOP=1", "-f", "/migration.sql", "-f", "/trips.sql"]
     environment:
       PGPASSWORD: "${QC_DB_PASSWORD:?Configura QC_DB_PASSWORD}"
     depends_on:
@@ -86,6 +101,7 @@ services:
         condition: service_healthy
     volumes:
       - ./infra/002-accounts.sql:/migration.sql:ro
+      - ./infra/003-trips.sql:/trips.sql:ro
     networks: [data]
   broker:
     image: rabbitmq:4.1-management
